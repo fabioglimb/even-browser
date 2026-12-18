@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useBrowse } from '../hooks/useBrowse'
 import { useTranslation } from '../hooks/useTranslation'
 import { Button, Card, Select, SegmentedControl, Toggle, useDrawerHeader } from 'even-toolkit/web'
@@ -28,12 +29,13 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 export function Settings() {
   const { settings, setSettings, bookmarks, clearHistory } = useBrowse()
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const [confirmClear, setConfirmClear] = useState(false)
 
   useDrawerHeader({
     title: t('settings.title'),
     backTo: '/',
-    right: <span className="text-[11px] tracking-[-0.11px] text-text-dim">v0.1.5</span>,
+    right: <span className="text-[11px] tracking-[-0.11px] text-text-dim">v0.3.4</span>,
   })
 
   const handleClearHistory = () => {
@@ -147,7 +149,12 @@ export function Settings() {
       <SectionLabel>{t('settings.about')}</SectionLabel>
       <Card>
         <SettingRow label="ER Browser" description={t('settings.aboutText')}>
-          <span className="text-[11px] tracking-[-0.11px] text-text-dim">v0.1.5</span>
+          <span className="text-[11px] tracking-[-0.11px] text-text-dim">v0.3.4</span>
+        </SettingRow>
+        <SettingRow label="Privacy" description="How ER Browser handles your data">
+          <Button size="sm" variant="secondary" onClick={() => navigate("/privacy")}>
+            Open
+          </Button>
         </SettingRow>
       </Card>
     </div>
