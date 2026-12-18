@@ -64,6 +64,7 @@ interface BrowseContextValue {
   goBack: () => void
   goForward: () => void
   retry: () => void
+  reload: () => void
   cancelLoading: () => void
   addBookmark: (url: string, title: string) => void
   removeBookmark: (url: string) => void
@@ -270,13 +271,18 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     doFetch(url, true)
   }, [doFetch])
 
+  // Load the failed page again, or reload the current one.
   const retry = useCallback(() => {
-    const url = state.error ? state.loadingUrl : null
-    const retryUrl = url || state.currentPage?.url
-    if (!retryUrl) return
-    // A page that never loaded is a new history entry, not a replacement of the previous one.
-    doFetch(retryUrl, !!url)
-  }, [state.error, state.loadingUrl, state.historyStack, state.historyIndex, state.currentPage, doFetch])
+    if (state.error && state.loadingUrl) {
+      doFetch(state.loadingUrl, state.loadingUrl !== state.currentPage?.url)
+    } else if (state.currentPage) {
+      doFetch(state.currentPage.url, false)
+    }
+  }, [state.error, state.loadingUrl, state.currentPage, doFetch])
+
+  const reload = useCallback(() => {
+    if (state.currentPage) doFetch(state.currentPage.url, false)
+  }, [state.currentPage, doFetch])
 
   const value: BrowseContextValue = {
     currentPage: state.currentPage,
@@ -293,6 +299,7 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     goBack: () => dispatch({ type: 'GO_BACK' }),
     goForward: () => dispatch({ type: 'GO_FORWARD' }),
     retry,
+    reload,
     cancelLoading: () => {
       if (abortRef.current) abortRef.current.abort()
       dispatch({ type: 'CANCEL_LOADING' })

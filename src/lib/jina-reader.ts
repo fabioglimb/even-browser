@@ -41,7 +41,7 @@ export function parseReaderResponse(body: string, requestedUrl: string): ReaderP
     .replace(/^\|[\s:|-]+\|[ \t]*$/gm, '')
     .replace(/^\|(.*)\|[ \t]*$/gm, (_, row: string) => row.replace(/ \| /g, ' ').trim())
     // Numbered lists made with tables (Hacker News) come back on a single line.
-    .replace(/ (?=\d+\.\[)/g, '\n')
+    .replace(/ (?=\d+\.\[\]\()/g, '\n')
     // Every line is its own paragraph (the reader does not hard-wrap text).
     .replace(/\n+/g, '\n\n')
     // A heading inside a link leaves its marks in the middle of the line.
@@ -50,7 +50,8 @@ export function parseReaderResponse(body: string, requestedUrl: string): ReaderP
 }
 
 export async function readPage(url: string, signal?: AbortSignal): Promise<ReaderPage> {
-  const res = await fetch(`${READER}${url.replace(/#.*$/, '')}`, { signal })
+  const pageUrl = url.replace(/#.*$/, '')
+  const res = await fetch(`${READER}${pageUrl}`, { signal })
   if (!res.ok) throw new Error(errorForStatus(res.status))
-  return parseReaderResponse(await res.text(), url)
+  return parseReaderResponse(await res.text(), pageUrl)
 }

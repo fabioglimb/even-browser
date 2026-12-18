@@ -34,6 +34,7 @@ export function PageView() {
     navigateToUrl,
     goBack,
     retry,
+    reload,
     cancelLoading,
     addBookmark,
     removeBookmark,
@@ -88,7 +89,7 @@ export function PageView() {
       setDirectModeState('idle')
       setDirectModeFrameReady(false)
       setDirectModeNotice(null)
-      retry()
+      reload()
       return
     }
 
