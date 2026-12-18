@@ -33,7 +33,7 @@ A hands-free web browser for **Even Realities G2 glasses**. Enter a URL on your 
 
 ### Quick Links
 - Predefined shortcuts to text-friendly sites
-- Wikipedia, Hacker News, BBC News, Reuters, NPR, and more
+- Wikipedia, Hacker News, BBC News, Al Jazeera, NPR, and more
 
 ### Phone UI
 - URL bar with paste support
@@ -123,8 +123,9 @@ https://github.com/user-attachments/assets/demo.mov
 - **Tailwind CSS 4** with CVA (Class Variance Authority)
 - **Even Realities SDK** (`@evenrealities/even_hub_sdk` + `@jappyjan/even-better-sdk`)
 - **even-toolkit** shared library for glasses display, action mapping, splash screens
-- **Vite 5** with hardened Cloudflare Worker proxy for server-side URL fetching
-- All data stored locally in **localStorage** — no server, no user data collection
+- **Vite 5**
+- **Jina Reader** (`r.jina.ai`, no key) turns web pages into text; the app calls it directly
+- All data stored locally in **localStorage** — no server of ours, no user data collection
 
 ## Project Structure
 
@@ -136,7 +137,8 @@ even-browser/
     main.tsx                     # Entry point
     types/index.ts               # PageData, PageLink, Bookmark, BrowseSettings
     lib/
-      html-parser.ts             # HTML → PageData (DOM walk, link extraction, word-wrap)
+      jina-reader.ts             # Page loading through Jina Reader, error messages
+      html-parser.ts             # Markdown/HTML → PageData (DOM walk, link extraction, word-wrap)
       url-utils.ts               # URL resolution, domain extraction, normalization
       text-clean.ts              # G2 Unicode cleaning (strip emojis, unsupported chars)
     data/
@@ -192,9 +194,9 @@ npx @evenrealities/evenhub-cli qr --port 5179 --path / --ip <your-local-ip>
 ```
 Phone UI (enter URL)
     ↓
-Hardened Cloudflare Worker proxy fetches HTML server-side (text-only, size/timeout capped)
+Jina Reader loads the page and returns it as markdown
     ↓
-DOMParser → walk DOM → extract blocks + links → clean for G2
+marked → DOMParser → walk DOM → extract blocks + links → clean for G2
     ↓
 Word-wrap to 46 chars/line → PageContentLine[]
     ↓

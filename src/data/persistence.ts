@@ -8,13 +8,11 @@ import { storageGet, storageSet, storageRemove } from './bridge-storage'
 const BOOKMARKS_KEY = 'even-browser:bookmarks'
 const HISTORY_KEY = 'even-browser:history'
 const SETTINGS_KEY = 'even-browser:settings'
-const CREDENTIALS_KEY = 'even-browser:credentials'
 
 export const ALL_STORAGE_KEYS = [
   'even-browser:bookmarks',
   'even-browser:history',
   'even-browser:settings',
-  'even-browser:credentials',
 ]
 
 // ── Bookmarks ──
@@ -53,24 +51,9 @@ const DEFAULT_SETTINGS: BrowseSettings = {
   fontSize: 'medium' as FontSize,
 }
 
-// ── Credentials ──
-
-export interface StoredCredentials {
-  [domain: string]: { username: string; password: string }
-}
-
-export async function loadCredentials(): Promise<StoredCredentials> {
-  return storageGet<StoredCredentials>(CREDENTIALS_KEY, {})
-}
-
-export function saveCredentials(creds: StoredCredentials): void {
-  storageSet(CREDENTIALS_KEY, creds)
-}
-
-export async function removeCredentials(domain: string): Promise<void> {
-  const creds = await loadCredentials()
-  delete creds[domain]
-  saveCredentials(creds)
+/** Site logins saved by versions up to 0.3.4. Nothing uses them any more. */
+export function removeSavedLogins(): void {
+  storageRemove('even-browser:credentials')
 }
 
 export async function loadSettings(): Promise<BrowseSettings> {

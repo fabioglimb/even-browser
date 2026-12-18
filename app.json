@@ -9,8 +9,9 @@
   "permissions": [
     {
       "name": "network",
-      "desc": "Fetches web pages, proxy content, and loads live sites in direct mode.",
+      "desc": "Loads web pages as text through Jina Reader, and live sites in direct mode.",
       "whitelist": [
+        "https://r.jina.ai",
         "https://",
         "http://"
       ]
