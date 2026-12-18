@@ -23,13 +23,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
   {
     "title": "Pages you open",
     "body": [
-      "The pages you open are loaded through our server, which receives the page address, fetches the page and returns a text version to your phone. Pages are not stored. The websites you visit see a request from our server, not from your phone, and their own policies apply to their content."
-    ]
-  },
-  {
-    "title": "Our server",
-    "body": [
-      "Some features go through our server, g2hub.f3tch.net, which runs on Cloudflare. Cloudflare processes the technical data of each request, such as your IP address, to deliver it and protect it from abuse. Cloudflare is certified under the EU-US Data Privacy Framework. We do not keep request logs."
+      "The pages you open are loaded through Jina Reader, a service of Jina AI GmbH (Berlin, Germany), part of Elastic. Your phone sends the page address to Jina, which fetches the page and returns a text version. Jina receives the address of each page and your IP address, and may keep a temporary copy of the page. Its privacy policy is at jina.ai/legal. The websites you visit see a request from Jina, not from your phone. In direct mode the website is loaded by your phone and its own policy applies."
     ]
   },
   {
