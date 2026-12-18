@@ -45,11 +45,6 @@ export interface Bookmark {
   addedAt: number
 }
 
-export interface SiteCredentials {
-  username: string
-  password: string
-}
-
 export type FontSize = 'small' | 'medium' | 'large'
 
 export type ReadMode = 'scroll' | 'page'

@@ -2,8 +2,7 @@ import { createContext, useContext, useReducer, useEffect, useCallback, useRef, 
 import type { PageData, Bookmark, BrowseSettings, HistoryEntry, FontSize } from '../types'
 import {
   loadBookmarks, saveBookmarks, loadSettings, saveSettings, addRecentUrl,
-  loadCredentials, saveCredentials, removeCredentials as removeStoredCredentials,
-  type StoredCredentials,
+  removeSavedLogins,
 } from '../data/persistence'
 import { fetchAndParse } from '../lib/html-parser'
 import { storageGet, storageSet } from 'even-toolkit/storage'
@@ -29,11 +28,6 @@ interface BrowseState {
   bookmarks: Bookmark[]
   favoriteUrls: string[]
   settings: BrowseSettings
-  credentials: StoredCredentials
-  cookieJar: Record<string, string>
-  authRequired: { url: string; domain: string } | null
-  /** True when the most recent auth prompt follows a rejected credential attempt. */
-  authFailed: boolean
 }
 
 // ── Actions ──
@@ -50,12 +44,7 @@ type BrowseAction =
   | { type: 'SET_SETTINGS'; settings: BrowseSettings }
   | { type: 'CLEAR_HISTORY' }
   | { type: 'SAVE_SCROLL_OFFSET'; offset: number }
-  | { type: 'AUTH_REQUIRED'; url: string; domain: string; failed?: boolean }
-  | { type: 'AUTH_DISMISS' }
-  | { type: 'SET_CREDENTIALS'; domain: string; username: string; password: string }
-  | { type: 'REMOVE_CREDENTIALS'; domain: string }
-  | { type: 'SET_COOKIES'; domain: string; cookies: string }
-  | { type: 'HYDRATE'; bookmarks: Bookmark[]; favoriteUrls: string[]; settings: BrowseSettings; credentials: StoredCredentials }
+  | { type: 'HYDRATE'; bookmarks: Bookmark[]; favoriteUrls: string[]; settings: BrowseSettings }
   | { type: 'TOGGLE_FAVORITE_BOOKMARK'; url: string }
 
 // ── Context value ──
@@ -71,13 +60,11 @@ interface BrowseContextValue {
   settings: BrowseSettings
   canGoBack: boolean
   canGoForward: boolean
-  authRequired: { url: string; domain: string } | null
-  authFailed: boolean
-  credentials: StoredCredentials
   navigateToUrl: (url: string) => void
   goBack: () => void
   goForward: () => void
   retry: () => void
+  reload: () => void
   cancelLoading: () => void
   addBookmark: (url: string, title: string) => void
   removeBookmark: (url: string) => void
@@ -87,9 +74,6 @@ interface BrowseContextValue {
   setSettings: (settings: BrowseSettings) => void
   clearHistory: () => void
   saveScrollOffset: (offset: number) => void
-  submitAuth: (username: string, password: string, remember: boolean) => void
-  dismissAuth: () => void
-  removeCredentials: (domain: string) => void
 }
 
 const BrowseContext = createContext<BrowseContextValue | null>(null)
@@ -109,14 +93,14 @@ const DEFAULT_SETTINGS: BrowseSettings = {
 function browseReducer(state: BrowseState, action: BrowseAction): BrowseState {
   switch (action.type) {
     case 'HYDRATE':
-      return { ...state, bookmarks: action.bookmarks, favoriteUrls: action.favoriteUrls, settings: action.settings, credentials: action.credentials }
+      return { ...state, bookmarks: action.bookmarks, favoriteUrls: action.favoriteUrls, settings: action.settings }
     case 'TOGGLE_FAVORITE_BOOKMARK': {
       const isFav = state.favoriteUrls.includes(action.url)
       return { ...state, favoriteUrls: isFav ? state.favoriteUrls.filter(u => u !== action.url) : [...state.favoriteUrls, action.url] }
     }
 
     case 'NAVIGATE_START':
-      return { ...state, loading: true, error: null, loadingUrl: action.url, authFailed: false }
+      return { ...state, loading: true, error: null, loadingUrl: action.url }
 
     case 'NAVIGATE_SUCCESS': {
       if (!action.pushHistory) {
@@ -135,7 +119,6 @@ function browseReducer(state: BrowseState, action: BrowseAction): BrowseState {
           loading: false,
           error: null,
           loadingUrl: null,
-          authRequired: null,
           historyStack: stack.length > 0 ? stack : [{
             url: action.pageData.url,
             pageData: action.pageData,
@@ -159,14 +142,13 @@ function browseReducer(state: BrowseState, action: BrowseAction): BrowseState {
         loading: false,
         error: null,
         loadingUrl: null,
-        authRequired: null,
         historyStack: newStack,
         historyIndex: newStack.length - 1,
       }
     }
 
     case 'NAVIGATE_ERROR':
-      return { ...state, loading: false, error: action.error, loadingUrl: null }
+      return { ...state, loading: false, error: action.error }
 
     case 'GO_BACK': {
       if (state.historyIndex <= 0) {
@@ -216,28 +198,6 @@ function browseReducer(state: BrowseState, action: BrowseAction): BrowseState {
       return { ...state, historyStack: stack }
     }
 
-    case 'AUTH_REQUIRED':
-      return { ...state, loading: false, loadingUrl: null, authRequired: { url: action.url, domain: action.domain }, authFailed: !!action.failed }
-
-    case 'AUTH_DISMISS':
-      return { ...state, authRequired: null, authFailed: false }
-
-    case 'SET_CREDENTIALS': {
-      const credentials = { ...state.credentials, [action.domain]: { username: action.username, password: action.password } }
-      return { ...state, credentials, authRequired: null }
-    }
-
-    case 'REMOVE_CREDENTIALS': {
-      const credentials = { ...state.credentials }
-      delete credentials[action.domain]
-      return { ...state, credentials }
-    }
-
-    case 'SET_COOKIES': {
-      const cookieJar = { ...state.cookieJar, [action.domain]: action.cookies }
-      return { ...state, cookieJar }
-    }
-
     default:
       return state
   }
@@ -256,21 +216,18 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     bookmarks: [],
     favoriteUrls: [],
     settings: DEFAULT_SETTINGS,
-    credentials: {},
-    cookieJar: {} as Record<string, string>,
-    authRequired: null,
-    authFailed: false,
   })
   const [hydrated, setHydrated] = useState(false)
 
   // Hydrate from async storage on mount
   useEffect(() => {
-    Promise.all([loadBookmarks(), loadSettings(), loadCredentials(), storageGet<string[]>('browser-favorites', [])]).then(
-      ([bookmarks, settings, credentials, favs]) => {
-        dispatch({ type: 'HYDRATE', bookmarks, favoriteUrls: favs ?? [], settings, credentials })
+    Promise.all([loadBookmarks(), loadSettings(), storageGet<string[]>('browser-favorites', [])]).then(
+      ([bookmarks, settings, favs]) => {
+        dispatch({ type: 'HYDRATE', bookmarks, favoriteUrls: favs ?? [], settings })
         setHydrated(true)
       },
     )
+    removeSavedLogins()
   }, [])
 
   // Abort controller for cancellable fetches
@@ -291,24 +248,9 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     storageSet('browser-favorites', state.favoriteUrls)
   }, [state.favoriteUrls, hydrated])
 
-  useEffect(() => {
-    if (!hydrated) return
-    saveCredentials(state.credentials)
-  }, [state.credentials, hydrated])
-
   const getCharsPerLine = useCallback(() => {
     return FONT_SIZE_CHARS[state.settings.fontSize] ?? 46
   }, [state.settings.fontSize])
-
-  const buildAuthHeader = useCallback((domain: string): string | undefined => {
-    const creds = state.credentials[domain]
-    if (!creds) return undefined
-    return `Basic ${btoa(`${creds.username}:${creds.password}`)}`
-  }, [state.credentials])
-
-  const getCookies = useCallback((domain: string): string | undefined => {
-    return state.cookieJar[domain]
-  }, [state.cookieJar])
 
   const doFetch = useCallback((url: string, pushHistory: boolean) => {
     if (abortRef.current) abortRef.current.abort()
@@ -317,78 +259,30 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'NAVIGATE_START', url })
     addRecentUrl(url)
 
-    const domain = extractDomain(url)
-    const authorization = buildAuthHeader(domain)
-    const cookies = getCookies(domain)
-    const charsPerLine = getCharsPerLine()
-
-    fetchAndParse(url, charsPerLine, { authorization, cookies })
-      .then(({ pageData, setCookies }) => {
-        // Store cookies from response
-        if (setCookies.length > 0) {
-          const cookieValues = setCookies.map(c => c.split(';')[0]).join('; ')
-          const existingCookies = getCookies(domain)
-          const merged = existingCookies ? `${existingCookies}; ${cookieValues}` : cookieValues
-          dispatch({ type: 'SET_COOKIES', domain, cookies: merged })
-        }
-        dispatch({ type: 'NAVIGATE_SUCCESS', pageData, pushHistory })
-      })
+    fetchAndParse(url, getCharsPerLine(), abortRef.current.signal)
+      .then(pageData => dispatch({ type: 'NAVIGATE_SUCCESS', pageData, pushHistory }))
       .catch(err => {
         if (err.name === 'AbortError') return
-        if (err.status === 401 || err.status === 403) {
-          dispatch({ type: 'AUTH_REQUIRED', url, domain })
-          return
-        }
         dispatch({ type: 'NAVIGATE_ERROR', error: err.message || 'Failed to load page' })
       })
-  }, [buildAuthHeader, getCookies, getCharsPerLine])
+  }, [getCharsPerLine])
 
   const navigateToUrl = useCallback((url: string) => {
     doFetch(url, true)
   }, [doFetch])
 
+  // Load the failed page again, or reload the current one.
   const retry = useCallback(() => {
-    const url = state.error ? (state.loadingUrl || state.historyStack[state.historyIndex]?.url) : null
-    const retryUrl = url || state.currentPage?.url
-    if (!retryUrl) return
-    doFetch(retryUrl, false)
-  }, [state.error, state.loadingUrl, state.historyStack, state.historyIndex, state.currentPage, doFetch])
-
-  const submitAuth = useCallback((username: string, password: string, remember: boolean) => {
-    if (!state.authRequired) return
-    const { url, domain } = state.authRequired
-
-    if (remember) {
-      dispatch({ type: 'SET_CREDENTIALS', domain, username, password })
-    } else {
-      dispatch({ type: 'AUTH_DISMISS' })
+    if (state.error && state.loadingUrl) {
+      doFetch(state.loadingUrl, state.loadingUrl !== state.currentPage?.url)
+    } else if (state.currentPage) {
+      doFetch(state.currentPage.url, false)
     }
+  }, [state.error, state.loadingUrl, state.currentPage, doFetch])
 
-    // Retry with the new credentials
-    dispatch({ type: 'NAVIGATE_START', url })
-    addRecentUrl(url)
-
-    const authorization = `Basic ${btoa(`${username}:${password}`)}`
-    const cookies = getCookies(domain)
-    const charsPerLine = getCharsPerLine()
-
-    fetchAndParse(url, charsPerLine, { authorization, cookies })
-      .then(({ pageData, setCookies }) => {
-        if (setCookies.length > 0) {
-          const cookieValues = setCookies.map(c => c.split(';')[0]).join('; ')
-          dispatch({ type: 'SET_COOKIES', domain, cookies: cookieValues })
-        }
-        dispatch({ type: 'NAVIGATE_SUCCESS', pageData, pushHistory: true })
-      })
-      .catch(err => {
-        if (err.status === 401 || err.status === 403) {
-          // Credentials were just submitted and still rejected → flag failure.
-          dispatch({ type: 'AUTH_REQUIRED', url, domain, failed: true })
-          return
-        }
-        dispatch({ type: 'NAVIGATE_ERROR', error: err.message || 'Failed to load page' })
-      })
-  }, [state.authRequired, getCookies, getCharsPerLine])
+  const reload = useCallback(() => {
+    if (state.currentPage) doFetch(state.currentPage.url, false)
+  }, [state.currentPage, doFetch])
 
   const value: BrowseContextValue = {
     currentPage: state.currentPage,
@@ -401,13 +295,11 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     settings: state.settings,
     canGoBack: state.historyIndex > 0 || (state.historyIndex === 0 && state.historyStack.length > 0),
     canGoForward: state.historyIndex < state.historyStack.length - 1,
-    authRequired: state.authRequired,
-    authFailed: state.authFailed,
-    credentials: state.credentials,
     navigateToUrl,
     goBack: () => dispatch({ type: 'GO_BACK' }),
     goForward: () => dispatch({ type: 'GO_FORWARD' }),
     retry,
+    reload,
     cancelLoading: () => {
       if (abortRef.current) abortRef.current.abort()
       dispatch({ type: 'CANCEL_LOADING' })
@@ -425,12 +317,6 @@ export function BrowseProvider({ children }: { children: ReactNode }) {
     setSettings: (settings) => dispatch({ type: 'SET_SETTINGS', settings }),
     clearHistory: () => dispatch({ type: 'CLEAR_HISTORY' }),
     saveScrollOffset: (offset) => dispatch({ type: 'SAVE_SCROLL_OFFSET', offset }),
-    submitAuth,
-    dismissAuth: () => dispatch({ type: 'AUTH_DISMISS' }),
-    removeCredentials: (domain) => {
-      removeStoredCredentials(domain)
-      dispatch({ type: 'REMOVE_CREDENTIALS', domain })
-    },
   }
 
   return <BrowseContext.Provider value={value}>{children}</BrowseContext.Provider>

@@ -4,12 +4,11 @@ import { useBrowse } from '../hooks/useBrowse'
 import { useTranslation } from '../hooks/useTranslation'
 import { useContentSearch } from '../hooks/useContentSearch'
 import { LinkList } from '../components/shared/LinkList'
-import { AuthDialog } from '../components/shared/AuthDialog'
 import { SearchBar } from '../components/shared/SearchBar'
 import { PageActions } from '../components/shared/PageActions'
 import { Button, Badge, Card, Divider, EmptyState, Loading, SectionHeader, Toast, useDrawerHeader } from 'even-toolkit/web'
 import { IcSearch, IcMore } from 'even-toolkit/web/icons/svg-icons'
-import { checkDirectModeAvailability, type DirectModeReason } from '../lib/direct-mode'
+import { blocksDirectMode, type DirectModeReason } from '../lib/direct-mode'
 import { displayUrl } from '../lib/url-utils'
 import type { FontSize } from '../types'
 
@@ -18,7 +17,7 @@ interface DirectModeNotice {
   url: string
 }
 
-type DirectModeState = 'idle' | 'checking' | 'iframe' | 'fallback'
+type DirectModeState = 'idle' | 'iframe' | 'fallback'
 
 const DIRECT_MODE_WATCHDOG_MS = 5000
 
@@ -35,15 +34,12 @@ export function PageView() {
     navigateToUrl,
     goBack,
     retry,
+    reload,
     cancelLoading,
     addBookmark,
     removeBookmark,
     isBookmarked,
     setSettings,
-    authRequired,
-    authFailed,
-    submitAuth,
-    dismissAuth,
   } = useBrowse()
 
   const [showSearch, setShowSearch] = useState(false)
@@ -52,12 +48,10 @@ export function PageView() {
   const [directModeState, setDirectModeState] = useState<DirectModeState>('idle')
   const [directModeFrameReady, setDirectModeFrameReady] = useState(false)
   const [directModeNotice, setDirectModeNotice] = useState<DirectModeNotice | null>(null)
-  const directModeRequestId = useRef(0)
   const directModeLoadTimer = useRef<number | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const directMode = directModeState === 'iframe'
-  const directModeChecking = directModeState === 'checking'
   const directModeFallback = directModeState === 'fallback'
 
   const openDirectModePage = (url: string) => {
@@ -82,38 +76,28 @@ export function PageView() {
     switch (reason) {
       case 'blocked':
         return t('page.directBlocked')
-      case 'notHtml':
-        return t('page.directNotHtml')
       default:
         return t('page.directMayFail')
     }
   }
 
-  const setDirectModeEnabled = async (enabled: boolean) => {
+  const setDirectModeEnabled = (enabled: boolean) => {
     if (!currentPage) return
-
-    const requestId = ++directModeRequestId.current
 
     if (!enabled) {
       clearDirectModeWatchdog()
       setDirectModeState('idle')
       setDirectModeFrameReady(false)
       setDirectModeNotice(null)
-      retry()
+      reload()
       return
     }
 
     setShowSearch(false)
     setDirectModeNotice(null)
     setDirectModeFrameReady(false)
-    setDirectModeState('checking')
-
-    const availability = await checkDirectModeAvailability(currentPage.url)
-    if (requestId !== directModeRequestId.current) return
-
-    if (availability.status === 'blocked') {
-      const targetUrl = availability.finalUrl ?? currentPage.url
-      showDirectModeFallback(targetUrl, availability.reason ?? 'blocked')
+    if (blocksDirectMode(currentPage.url)) {
+      showDirectModeFallback(currentPage.url, 'blocked')
       return
     }
 
@@ -152,7 +136,6 @@ export function PageView() {
   }, [currentMatchLine])
 
   useEffect(() => {
-    directModeRequestId.current += 1
     clearDirectModeWatchdog()
     setDirectModeState('idle')
     setDirectModeFrameReady(false)
@@ -171,9 +154,7 @@ export function PageView() {
     clearDirectModeWatchdog()
     setDirectModeFrameReady(false)
 
-    const requestId = directModeRequestId.current
     directModeLoadTimer.current = window.setTimeout(() => {
-      if (requestId !== directModeRequestId.current) return
       showDirectModeFallback(currentPage.url, 'mayFail')
     }, DIRECT_MODE_WATCHDOG_MS)
 
@@ -239,7 +220,7 @@ export function PageView() {
     ),
     right: currentPage && !loading ? (
       <div className="flex items-center gap-1">
-        {!directMode && !directModeChecking && (
+        {!directMode && (
           <Button variant="ghost" size="icon" onClick={() => setShowSearch(s => !s)}>
             <IcSearch className="w-5 h-5" />
           </Button>
@@ -296,17 +277,6 @@ export function PageView() {
 
   return (
     <div className="h-full min-h-0 flex flex-col">
-      {/* Auth Dialog */}
-      {authRequired && (
-        <AuthDialog
-          open={!!authRequired}
-          domain={authRequired.domain}
-          error={authFailed ? t('auth.invalid') : undefined}
-          onSubmit={submitAuth}
-          onCancel={dismissAuth}
-        />
-      )}
-
       {/* Page Actions */}
       <PageActions
         open={showActions}
@@ -317,20 +287,11 @@ export function PageView() {
         onToggleBookmark={() => bookmarked ? removeBookmark(currentPage.url) : addBookmark(currentPage.url, currentPage.title)}
         fontSize={settings.fontSize}
         onFontSizeChange={(size: FontSize) => setSettings({ ...settings, fontSize: size })}
-        directMode={directMode || directModeChecking}
+        directMode={directMode}
         onToggleDirectMode={setDirectModeEnabled}
       />
 
-      {directModeChecking ? (
-        <div className="px-3 pt-4 pb-8 flex-1 min-h-0">
-          <Card padding="sm" className="h-full min-h-0 flex items-center justify-center">
-            <div className="flex flex-col items-center gap-4 text-center">
-              <Loading size={40} />
-              <p className="text-[13px] tracking-[-0.13px] text-text">{t('page.directChecking')}</p>
-            </div>
-          </Card>
-        </div>
-      ) : directMode ? (
+      {directMode ? (
         <div className="relative flex-1 min-h-0 bg-white">
           {!directModeFrameReady && (
             <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-center bg-white/90 px-4 py-4">

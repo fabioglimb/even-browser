@@ -2,7 +2,7 @@
  * HTML -> PageData parser for Even Browser.
  *
  * Pipeline:
- *   1. Fetch HTML via proxy
+ *   1. Fetch the page as markdown via Jina Reader, convert it to HTML
  *   2. DOMParser -> parse structure
  *   3. Walk DOM -> PageBlock[] + PageLink[]
  *   4. Resolve relative URLs
@@ -13,51 +13,30 @@
 
 import type { PageData, PageBlock, PageLink, PageContentLine } from '../types'
 import { Readability } from '@mozilla/readability'
+import { marked } from 'marked'
+import { readPage } from './jina-reader'
 import { cleanForG2 } from './text-clean'
 import { wordWrap } from 'even-toolkit/paginate-text'
 import { resolveUrl } from './url-utils'
 
 const DEFAULT_CHARS_PER_LINE = 46
 
-export interface FetchOptions {
-  authorization?: string
-  cookies?: string
-}
-
-export interface FetchResult {
-  pageData: PageData
-  status: number
-  setCookies: string[]
-}
-
-/** Fetch and parse a URL into PageData */
+/** Fetch a page through the reader and parse it into PageData */
 export async function fetchAndParse(
   url: string,
   charsPerLine = DEFAULT_CHARS_PER_LINE,
-  options?: FetchOptions,
-): Promise<FetchResult> {
-  const proxyBase = `${import.meta.env.VITE_PROXY_URL}/browse`;
+  signal?: AbortSignal,
+): Promise<PageData> {
+  const page = await readPage(url, signal)
+  return parseMarkdown(page.markdown, page.url, page.title, charsPerLine)
+}
 
-  const headers: Record<string, string> = {}
-  if (import.meta.env.VITE_PROXY_KEY) headers['X-Proxy-Key'] = import.meta.env.VITE_PROXY_KEY
-
-  const res = await fetch(`${proxyBase}?url=${encodeURIComponent(url)}`, { headers })
-
-  const status = parseInt(res.headers.get('x-upstream-status') || String(res.status), 10)
-  const setCookiesRaw = res.headers.get('x-set-cookies')
-  const setCookies: string[] = setCookiesRaw ? JSON.parse(setCookiesRaw) : []
-
-  if (status === 401 || status === 403) {
-    throw Object.assign(new Error(`Authentication required (${status})`), { status })
-  }
-
-  if (!res.ok && status >= 400) {
-    throw new Error(`HTTP ${status}: ${res.statusText}`)
-  }
-
-  const html = await res.text()
-  const pageData = parseHtml(html, url, charsPerLine)
-  return { pageData, status, setCookies }
+/** Parse the reader's markdown into PageData */
+export function parseMarkdown(markdown: string, baseUrl: string, title: string, charsPerLine = DEFAULT_CHARS_PER_LINE): PageData {
+  const html = marked.parse(markdown, { async: false })
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.title = title
+  return parseHtml(doc.documentElement.outerHTML, baseUrl, charsPerLine)
 }
 
 /** Parse raw HTML string into PageData */
@@ -337,7 +316,9 @@ function extractInlineContent(
 
   for (const child of Array.from(el.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
-      text += cleanForG2(child.textContent || '')
+      // cleanForG2 trims: keep the spaces between text and links
+      const raw = child.textContent || ''
+      text += `${/^\s/.test(raw) ? ' ' : ''}${cleanForG2(raw)}${/\s$/.test(raw) ? ' ' : ''}`
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const childEl = child as Element
       const tag = childEl.tagName.toLowerCase()
@@ -367,7 +348,7 @@ function extractInlineContent(
     }
   }
 
-  return { text: text.trim() }
+  return { text: text.replace(/ {2,}/g, ' ').trim() }
 }
 
 /** Remove consecutive separators */
